@@ -1,13 +1,14 @@
 #!/bin/sh
-# Launcher inside the sandbox.
+# Launcher inside the sandbox. Replaces the AppImage's AppRun, which only set
+# LD_LIBRARY_PATH (not needed: bundled FFmpeg lives in /app/lib) and LC_ALL=C.
 
-# Keep settings in the normal ~/.config/QIDIStudio (exposed via finish-args)
-# so they're shared with an existing AppImage/CachyBox install. Remove this
-# line if you'd rather keep everything under ~/.var/app/io.github.QIDITECH.QIDIStudio.
+# QIDI Studio stores everything in $XDG_CONFIG_HOME/QIDIStudio. Point it at the
+# host's ~/.config (exposed via finish-args) so settings, printers and profiles
+# are shared with an existing AppImage install. Remove this line to keep them
+# under ~/.var/app/io.github.pekulior_sudo.QIDIStudio instead.
 export XDG_CONFIG_HOME="$HOME/.config"
 
-export APPDIR=/app/qidi
-# Prefer runtime libs over anything left bundled in the AppImage
-export LD_LIBRARY_PATH="/app/lib:${LD_LIBRARY_PATH}"
+# Upstream AppRun workaround: Bambu-based slicers can crash with some locales.
+export LC_ALL=C
 
-exec /app/qidi/AppRun "$@"
+exec /app/qidi/bin/qidi-studio "$@"

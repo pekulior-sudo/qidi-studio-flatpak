@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.QIDITECH.QIDIStudio</id>
+  <id>io.github.pekulior_sudo.QIDIStudio</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>AGPL-3.0-only</project_license>
   <name>QIDI Studio</name>
@@ -9,15 +9,27 @@
     <p>QIDI Studio prepares 3D models for printing on QIDI printers, with built-in
     printer and filament profiles, calibration tools and network printing.
     It is based on Bambu Studio, PrusaSlicer and Slic3r.</p>
-    <p>This is an unofficial Flatpak wrapper and is not supported by QIDI Technology.</p>
+    <p>This is an unofficial package of the official QIDI Studio release. It is not
+    made or supported by QIDI Technology.</p>
   </description>
-  <launchable type="desktop-id">io.github.QIDITECH.QIDIStudio.desktop</launchable>
+  <launchable type="desktop-id">io.github.pekulior_sudo.QIDIStudio.desktop</launchable>
   <url type="homepage">https://qidi3d.com/pages/qidi-studio</url>
   <url type="vcs-browser">https://github.com/QIDITECH/QIDIStudio</url>
   <url type="bugtracker">https://github.com/QIDITECH/QIDIStudio/issues</url>
+  <url type="contribute">https://github.com/pekulior-sudo/qidi-studio-flatpak</url>
   <developer id="com.qidi3d">
     <name>QIDI Technology</name>
   </developer>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Preparing a model for slicing</caption>
+      <image>https://raw.githubusercontent.com/pekulior-sudo/qidi-studio-flatpak/main/screenshots/prepare.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Home page with online model library</caption>
+      <image>https://raw.githubusercontent.com/pekulior-sudo/qidi-studio-flatpak/main/screenshots/home.png</image>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="2.07.02.73" date="2026-10-19"/>

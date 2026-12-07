@@ -1,0 +1,7 @@
+*.AppImage
+*.appimage
+*.flatpak
+build-dir/
+.flatpak-builder/
+repo/
+.shot-config/

@@ -1,0 +1,77 @@
+# Flatpak manifest that repackages QIDI's official Ubuntu 24 AppImage.
+# No compiling: the AppImage is extracted and run against the GNOME runtime.
+#
+# Build + install locally (works on any distro, including Bazzite/Silverblue):
+#   flatpak run org.flatpak.Builder --user --install --force-clean \
+#     --install-deps-from=flathub build-dir io.github.pekulior_sudo.QIDIStudio.yml
+# Make a single-file bundle:
+#   flatpak run org.flatpak.Builder --repo=repo --force-clean build-dir io.github.pekulior_sudo.QIDIStudio.yml
+#   flatpak build-bundle repo QIDIStudio.flatpak io.github.pekulior_sudo.QIDIStudio \
+#     --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+
+id: io.github.pekulior_sudo.QIDIStudio
+# The binary links GTK3, WebKitGTK 4.1 (+ JavaScriptCore, libsoup3) and GStreamer
+# base/video from the system; the GNOME runtime provides all of them.
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: qidi-studio
+
+finish-args:
+  - --share=ipc
+  - --share=network                 # SSDP printer discovery (UDP multicast), LAN upload, cloud
+  - --socket=x11                    # wxGTK/GL canvas is X11-only; runs under XWayland
+  - --device=dri                    # GPU; flatpak picks the matching GL extension (Mesa or NVIDIA)
+  - --filesystem=home               # open/save STL/3MF/G-code anywhere in $HOME
+  - --filesystem=xdg-config/QIDIStudio:create   # share settings with an AppImage install
+  - --env=GDK_BACKEND=x11
+  # Blank Home tab / device page workarounds for WebKitGTK on some GPUs/drivers
+  - --env=WEBKIT_DISABLE_COMPOSITING_MODE=1
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
+
+modules:
+  - name: qidi-studio
+    buildsystem: simple
+    build-options:
+      no-debuginfo: true
+      strip: false
+    sources:
+      - type: file
+        url: https://github.com/QIDITECH/QIDIStudio/releases/download/v2.07.02.73/QIDIStudio_v02.07.02.73_Ubuntu24.AppImage
+        sha256: b0f39d5f11a3ccae0d353c19ce17e4822c7e18beb4c0432a6994737c18a276f8
+        dest-filename: QIDIStudio.AppImage
+        x-checker-data:   # flatpak-external-data-checker can bump this automatically
+          type: json
+          url: https://api.github.com/repos/QIDITECH/QIDIStudio/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: .assets[] | select(.name | test("Ubuntu24\\.AppImage$")) | .browser_download_url
+      - type: file
+        path: qidi-studio.sh
+      - type: file
+        path: io.github.pekulior_sudo.QIDIStudio.desktop
+      - type: file
+        path: io.github.pekulior_sudo.QIDIStudio.metainfo.xml
+    build-commands:
+      # Extract without FUSE (works inside the build sandbox)
+      - chmod +x QIDIStudio.AppImage
+      - ./QIDIStudio.AppImage --appimage-extract >/dev/null
+      # AppImage layout: AppRun (bash wrapper), bin/qidi-studio (real binary),
+      # bin/lib{avcodec,avutil,swresample,swscale}.so* (FFmpeg 7), resources/.
+      - install -d ${FLATPAK_DEST}/qidi
+      - cp -a squashfs-root/bin squashfs-root/resources ${FLATPAK_DEST}/qidi/
+      # Bundled FFmpeg 7 (.so.61/.so.59/...) is required: the runtime ships FFmpeg 8
+      # (.so.62), so there is no soname clash. Keep only the soname files the
+      # loader actually opens and put them on the default library path.
+      - |
+        set -e
+        cd ${FLATPAK_DEST}/qidi/bin
+        install -d ${FLATPAK_DEST}/lib
+        for l in libavcodec.so.61 libavutil.so.59 libswresample.so.5 libswscale.so.8; do
+          mv "$l" ${FLATPAK_DEST}/lib/
+        done
+        rm -f lib*.so lib*.so.*
+      - install -Dm755 qidi-studio.sh ${FLATPAK_DEST}/bin/qidi-studio
+      - install -Dm644 io.github.pekulior_sudo.QIDIStudio.desktop -t ${FLATPAK_DEST}/share/applications/
+      - install -Dm644 io.github.pekulior_sudo.QIDIStudio.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo/
+      # The AppImage's PNGs are 154x154 (one is mislabeled 192x192); use the vector logo.
+      - install -Dm644 squashfs-root/resources/images/QIDIStudio.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.pekulior_sudo.QIDIStudio.svg
