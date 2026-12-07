@@ -10,16 +10,18 @@ This is not an official QIDI build and QIDI does not support it. App bugs go to
 
 ## Install
 
-Download `QIDIStudio.flatpak` from the
-[Releases page](https://github.com/pekulior-sudo/qidi-studio-flatpak/releases).
-The bundle pulls the GNOME runtime (about 400 MB, one time) from Flathub.
+The app is published in a signed Flatpak repository on GitHub Pages
+(<https://pekulior-sudo.github.io/qidi-studio-flatpak/>). Installing from it gets you updates
+with `flatpak update`, GNOME Software or KDE Discover. The GNOME runtime (about 400 MB, one
+time) comes from Flathub.
 
 ### CachyOS / Arch
 
 ```sh
 sudo pacman -S --needed flatpak
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user ./QIDIStudio.flatpak
+flatpak remote-add --user --if-not-exists qidi https://pekulior-sudo.github.io/qidi-studio-flatpak/qidi.flatpakrepo
+flatpak install --user qidi io.github.pekulior_sudo.QIDIStudio
 ```
 
 Log out and back in once after first installing Flatpak so the app shows up in your menu.
@@ -29,13 +31,23 @@ Log out and back in once after first installing Flatpak so the app shows up in y
 Flatpak and Flathub come preinstalled. Nothing needs layering and no reboot is required.
 
 ```sh
-flatpak install --user ./QIDIStudio.flatpak
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --user --if-not-exists qidi https://pekulior-sudo.github.io/qidi-studio-flatpak/qidi.flatpakrepo
+flatpak install --user qidi io.github.pekulior_sudo.QIDIStudio
 ```
 
-If it says the `flathub` remote is missing for `--user`, either add it with the
-`remote-add --user` line from the CachyOS section, or install system-wide instead with
-`flatpak install ./QIDIStudio.flatpak`. You can also open the file in Discover (KDE) or
-Software (GNOME).
+The first line only matters if Flathub is set up system-wide but not for your user; it
+does nothing if the remote already exists.
+
+### Other ways to install
+
+- **One click:** open
+  [QIDIStudio.flatpakref](https://pekulior-sudo.github.io/qidi-studio-flatpak/QIDIStudio.flatpakref)
+  with GNOME Software or KDE Discover.
+- **Offline bundle:** download `QIDIStudio.flatpak` from the
+  [Releases page](https://github.com/pekulior-sudo/qidi-studio-flatpak/releases) and run
+  `flatpak install --user ./QIDIStudio.flatpak`. Bundles from `v2.07.02.73-2` on also add
+  the repository, so they get updates too.
 
 **NVIDIA images (bazzite-nvidia, etc.):** nothing extra is needed. Flatpak installs the
 `org.freedesktop.Platform.GL.nvidia-*` extension that matches your driver. After a driver
@@ -61,11 +73,14 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia flatpak run io.gith
 
 ### Update / uninstall
 
-Bundles don't auto-update. To update, install the newer `.flatpak` the same way.
-
 ```sh
+flatpak update                                    # updates everything, including QIDI Studio
 flatpak uninstall io.github.pekulior_sudo.QIDIStudio
+flatpak remote-delete --user qidi                 # optional: remove the repository
 ```
+
+The `v2.07.02.73-1` bundle doesn't point at the repository, so it can't update itself.
+Replace it once by installing from the repository as above.
 
 Uninstalling leaves your settings in `~/.config/QIDIStudio`.
 
@@ -131,8 +146,20 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   --exceptions --user-exceptions lint-exceptions.json manifest io.github.pekulior_sudo.QIDIStudio.yml
 ```
 
-GitHub Actions builds the bundle on every push. Pushing a `v*` tag attaches it to a GitHub
-release.
+GitHub Actions builds an unsigned bundle on every push. Pushing a `v*` tag also:
+
+- signs the OSTree commit and summary with the key in the `GPG_PRIVATE_KEY` repo secret
+  (ASCII-armored, no passphrase),
+- deploys the repository, `qidi.flatpakrepo`, `QIDIStudio.flatpakref` and an index page to
+  GitHub Pages (`ci/make-site.sh`; the build fails if the site exceeds 900 MB or any file
+  reaches 100 MB),
+- attaches a bundle that points at that repository to a GitHub release.
+
+Each release publishes a fresh repository containing only the newest build (about 160 MB),
+so the site doesn't grow over time. Installed copies update normally.
+
+Setup needed once in the GitHub repo: Pages source set to "GitHub Actions", and the
+`github-pages` environment allowing deployments from `v*` tags.
 
 ### Updating to a new QIDI release
 

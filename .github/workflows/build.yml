@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  APP_ID: io.github.pekulior_sudo.QIDIStudio
+  MANIFEST: io.github.pekulior_sudo.QIDIStudio.yml
+  SITE_URL: https://pekulior-sudo.github.io/qidi-studio-flatpak
+
 jobs:
   build:
     name: Build and lint
@@ -18,6 +23,8 @@ jobs:
       # Must match runtime-version in the manifest
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
+    env:
+      IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -28,18 +35,62 @@ jobs:
           chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
           flatpak install -y --noninteractive flathub org.flatpak.Builder
           # lint-exceptions.json waives only appid-url-not-reachable (repo name != app ID)
-          flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions --user-exceptions lint-exceptions.json manifest io.github.pekulior_sudo.QIDIStudio.yml
-          flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream io.github.pekulior_sudo.QIDIStudio.metainfo.xml
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions --user-exceptions lint-exceptions.json manifest "$MANIFEST"
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream "$APP_ID.metainfo.xml"
+
+      - name: Import signing key
+        if: env.IS_RELEASE == 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          # Accept an ASCII-armored key, or the same base64-encoded.
+          if printf '%s' "$GPG_PRIVATE_KEY" | grep -q 'BEGIN PGP PRIVATE KEY BLOCK'; then
+            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          else
+            printf '%s' "$GPG_PRIVATE_KEY" | base64 -d | gpg --batch --import
+          fi
+          fpr=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')
+          [ -n "$fpr" ] || { echo "::error::No secret key found in GPG_PRIVATE_KEY"; exit 1; }
+          echo ok | gpg --batch --pinentry-mode error --local-user "$fpr" --sign > /dev/null \
+            || { echo "::error::Test signature failed (is the key passphrase-protected?)"; exit 1; }
+          gpg --batch --export "$fpr" > "$RUNNER_TEMP/qidi.gpg"
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "GPG_ARGS=--gpg-sign=$fpr --gpg-homedir=$GNUPGHOME" >> "$GITHUB_ENV"
+
+      - name: Build into OSTree repo
+        run: |
+          # GPG_ARGS is empty on non-release builds, so those stay unsigned.
+          flatpak-builder --disable-rofiles-fuse --install-deps-from=flathub --force-clean \
+            --default-branch=stable --repo=repo ${GPG_ARGS:-} build-dir "$MANIFEST"
+          flatpak build-update-repo --generate-static-deltas --prune --default-branch=stable \
+            --title="QIDI Studio (unofficial Flatpak)" ${GPG_ARGS:-} repo
 
       - name: Build bundle
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        run: |
+          # Release bundles point at the Pages repo so installs get updates from it.
+          if [ "$IS_RELEASE" = true ]; then
+            set -- --repo-url="$SITE_URL/repo/" --gpg-keys="$RUNNER_TEMP/qidi.gpg"
+          fi
+          flatpak build-bundle repo QIDIStudio.flatpak "$APP_ID" stable \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$@"
+
+      - uses: actions/upload-artifact@v7
         with:
-          manifest-path: io.github.pekulior_sudo.QIDIStudio.yml
-          bundle: QIDIStudio.flatpak
-          artifact-name: QIDIStudio-x86_64
-          # A restored build cache made flatpak-builder crash while updating the
-          # GNOME SDK ("Invalid cross-device link"); always build fresh.
-          cache: false
+          name: QIDIStudio-x86_64
+          path: QIDIStudio.flatpak
+          if-no-files-found: error
+
+      - name: Assemble Pages site
+        if: env.IS_RELEASE == 'true'
+        # Also fails the build if the site is over 900 MB or any file is >= 100 MB.
+        run: sh ci/make-site.sh repo "$RUNNER_TEMP/qidi.gpg" _site "$SITE_URL"
+
+      - uses: actions/upload-pages-artifact@v5
+        if: env.IS_RELEASE == 'true'
+        with:
+          path: _site
 
   release:
     name: Attach bundle to release
@@ -58,4 +109,22 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" QIDIStudio.flatpak \
             --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "Flatpak bundle of the official QIDI Studio Ubuntu 24 AppImage. See README for install steps."
+            --notes "Flatpak bundle of the official QIDI Studio Ubuntu 24 AppImage. Installing it also adds the update repo at $SITE_URL. See README for install steps."
+
+  deploy:
+    name: Deploy repo to GitHub Pages
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

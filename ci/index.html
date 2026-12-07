@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QIDI Studio – unofficial Flatpak repository</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fafafa; --muted: #5f6368; --code: #eef0f3; --accent: #3449c4; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e8e8ea; --bg: #17181b; --muted: #a0a4ab; --code: #24262b; --accent: #8b9bff; } }
+  body { font: 16px/1.6 system-ui, sans-serif; color: var(--fg); background: var(--bg); max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
+  p.lead { color: var(--muted); margin-top: 0; }
+  pre { background: var(--code); padding: .8rem 1rem; border-radius: 6px; overflow-x: auto; font-size: .9rem; }
+  code { font-family: ui-monospace, monospace; }
+  a { color: var(--accent); }
+  .note { color: var(--muted); font-size: .92rem; }
+</style>
+</head>
+<body>
+<h1>QIDI Studio</h1>
+<p class="lead">Unofficial Flatpak of QIDI Studio, the slicer for QIDI 3D printers. Not made or supported by QIDI Technology.</p>
+
+<h2>Install</h2>
+<p>Needs Flatpak with the Flathub remote, which provides the GNOME runtime:</p>
+<pre><code>flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --user --if-not-exists qidi @BASE_URL@/qidi.flatpakrepo
+flatpak install --user qidi io.github.pekulior_sudo.QIDIStudio</code></pre>
+<p>Updates then arrive with <code>flatpak update</code>, or through GNOME Software or KDE Discover.</p>
+
+<h2>One-click install</h2>
+<p>Open <a href="QIDIStudio.flatpakref">QIDIStudio.flatpakref</a> with GNOME Software or KDE Discover, or run:</p>
+<pre><code>flatpak install --user @BASE_URL@/QIDIStudio.flatpakref</code></pre>
+
+<h2>Offline bundle</h2>
+<p>Each <a href="https://github.com/pekulior-sudo/qidi-studio-flatpak/releases/latest">release</a> also has a single-file <code>QIDIStudio.flatpak</code>. Installing it adds this repository, so it gets updates too.</p>
+
+<h2>Files</h2>
+<ul>
+  <li><a href="qidi.flatpakrepo">qidi.flatpakrepo</a>: repository definition, including the signing key</li>
+  <li><a href="QIDIStudio.flatpakref">QIDIStudio.flatpakref</a>: app reference</li>
+  <li><code>@BASE_URL@/repo/</code>: OSTree repository (not browsable)</li>
+</ul>
+
+<p class="note">Packaging source, issues and setup notes: <a href="https://github.com/pekulior-sudo/qidi-studio-flatpak">github.com/pekulior-sudo/qidi-studio-flatpak</a>. QIDI Studio is AGPL-3.0 software by QIDI Technology; its source is at <a href="https://github.com/QIDITECH/QIDIStudio">github.com/QIDITECH/QIDIStudio</a>.</p>
+</body>
+</html>
