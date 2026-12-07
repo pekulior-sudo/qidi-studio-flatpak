@@ -1,0 +1,284 @@
+name: Check for QIDI Studio updates
+
+# Daily: if QIDI has published a new release, update the manifest and metainfo with
+# flatpak-external-data-checker, build and test it, then push to main, tag
+# v<version>-1 and run the release build. If anything fails, nothing is published and
+# an issue labeled "auto-update" is opened (or commented on).
+#
+# Runs started from any branch other than main are always dry runs: they build and test
+# but never push, tag or release.
+
+on:
+  schedule:
+    - cron: '23 3 * * *'   # 03:23 UTC daily (off the hour, when runners are quiet)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and test only; don't push, tag or release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-update       # shared with rollback.yml
+  cancel-in-progress: false
+
+env:
+  APP_ID: io.github.pekulior_sudo.QIDIStudio
+  MANIFEST: io.github.pekulior_sudo.QIDIStudio.yml
+  DRY_RUN: ${{ github.ref != 'refs/heads/main' || inputs.dry_run == true }}
+  FEDC_IMAGE: ghcr.io/flathub-infra/flatpak-external-data-checker:latest
+
+jobs:
+  check:
+    name: Look for a new release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      version: ${{ steps.latest.outputs.version }}
+      update: ${{ steps.latest.outputs.update }}
+      publish: ${{ steps.latest.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Look up the latest QIDI Studio release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Use the manifest's own x-checker-data queries so this can't drift from f-e-d-c.
+          field() { sed -n "s/^ *$1: //p" "$MANIFEST"; }
+          api_url=$(field url | grep '^https://api.github.com/')
+          current_url=$(field url | grep '^https://github.com/.*\.AppImage$')
+          [ "$(printf '%s\n' "$current_url" | wc -l)" = 1 ] && [ -n "$api_url" ] \
+            || { echo "::error::Can't find the AppImage source or x-checker-data in $MANIFEST"; exit 1; }
+
+          gh api "${api_url#https://api.github.com/}" > release.json
+          version=$(jq -r "$(field version-query)" release.json)
+          case "$version" in ''|null|*[!0-9.]*)
+            echo "::error::Unexpected version '$version' from $api_url"; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          tag="v$version-1"
+
+          skip() {
+            echo "::notice::$1"
+            echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          # Never handle the same version twice: any v<version>-N tag means it was released
+          # (or rolled back past). Dry runs carry on so they can be tested on old versions.
+          refs=$(git ls-remote --tags origin "refs/tags/v$version-*")   # fails the step if unreachable
+          existing=$(printf '%s\n' "$refs" | sed -n 's|.*refs/tags/\(.*[0-9]\)$|\1|p')
+          if [ -n "$existing" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::notice::Already released as $(echo $existing); continuing because this is a dry run"
+            else
+              skip "QIDI Studio $version is already released ($(echo $existing)). Nothing to do."
+            fi
+          fi
+
+          # A failed version keeps its issue open; the daily run doesn't retry it until the
+          # issue is closed. Manual runs always retry.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            title="Automatic update to QIDI Studio $version failed"
+            open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label auto-update --state open \
+                     --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
+            [ -z "$open" ] || skip "QIDI Studio $version failed before (issue #$open is open). Close it or run this workflow manually to retry."
+          fi
+
+          # The AppImage name pattern must match exactly one asset of the new release.
+          urls=$(jq -r "$(field url-query)" release.json)
+          n=$(printf '%s' "$urls" | grep -c . || true)
+          if [ "$n" != 1 ]; then
+            echo "::error::The AppImage pattern in $MANIFEST matched $n assets of QIDI Studio $version (expected 1). Assets: $(jq -r '[.assets[].name] | join(", ")' release.json)"
+            exit 1
+          fi
+
+          if [ "$urls" = "$current_url" ]; then
+            skip "The manifest already points at QIDI Studio $version. Nothing to do."
+          fi
+          echo "::notice::New QIDI Studio release: $version ($urls)"
+          echo "update=true" >> "$GITHUB_OUTPUT"
+          if [ "$DRY_RUN" = true ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Dry run: would publish $tag after the build and tests pass." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update manifest and metainfo
+        if: steps.latest.outputs.update == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # f-e-d-c uses it for api.github.com
+          VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          # --edit-only: change the files, don't commit or open a PR.
+          # is-main-source in x-checker-data makes it add a <release> to the metainfo.
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_TOKEN \
+            -v "$PWD:/w" -w /w "$FEDC_IMAGE" \
+            --edit-only --report-json /w/fedc-report.json "$MANIFEST"
+          jq . fedc-report.json
+          jq -e '.errors == []' fedc-report.json > /dev/null \
+            || { echo "::error::flatpak-external-data-checker reported errors"; exit 1; }
+
+          git diff --quiet -- "$MANIFEST" \
+            && { echo "::error::flatpak-external-data-checker didn't change $MANIFEST"; exit 1; }
+          grep -q "/releases/download/v$VERSION/" "$MANIFEST" \
+            || { echo "::error::$MANIFEST doesn't point at v$VERSION after the update"; exit 1; }
+          grep -q "<release version=\"$VERSION\"" "$APP_ID.metainfo.xml" \
+            || { echo "::error::No <release version=\"$VERSION\"> in the metainfo after the update"; exit 1; }
+
+          git diff -- "$MANIFEST" "$APP_ID.metainfo.xml" | tee update.patch
+          { echo '```diff'; cat update.patch; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.latest.outputs.update == 'true'
+        with:
+          name: update-patch
+          path: update.patch
+          if-no-files-found: error
+
+  build:
+    name: Build and test
+    needs: check
+    if: needs.check.outputs.update == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      # Must match runtime-version in the manifest (same image as build.yml)
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: update-patch
+
+      - name: Apply update and lint
+        run: |
+          chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"   # see build.yml
+          git apply update.patch && rm update.patch
+          flatpak install -y --noninteractive --no-related flathub org.flatpak.Builder
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions --user-exceptions lint-exceptions.json manifest "$MANIFEST"
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream "$APP_ID.metainfo.xml"
+
+      - name: Build
+        # flatpak-builder checks the AppImage against the sha256 f-e-d-c wrote.
+        run: |
+          flatpak-builder --disable-rofiles-fuse --force-clean \
+            --default-branch=stable --repo=repo build-dir "$MANIFEST"
+
+      - name: Install and check for missing libraries
+        run: |
+          flatpak remote-add --if-not-exists --no-gpg-verify local-test "file://$PWD/repo"
+          flatpak install -y --noninteractive --no-related local-test "$APP_ID"
+          # Resolve every library inside the sandbox, against the GNOME runtime.
+          flatpak run --command=sh "$APP_ID" -c '
+            status=0
+            for f in /app/qidi/bin/qidi-studio /app/lib/*.so*; do
+              if ! out=$(ldd "$f" 2>&1); then
+                echo "ldd failed on $f: $out"; status=1
+              elif printf "%s\n" "$out" | grep "not found"; then
+                echo "^ missing libraries for $f"; status=1
+              else
+                echo "$f: $(printf "%s\n" "$out" | wc -l) libraries, all found"
+              fi
+            done
+            exit $status' \
+            || { echo "::error::qidi-studio has missing libraries in the sandbox (see log)"; exit 1; }
+
+  publish:
+    name: Publish
+    needs: [check, build]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write   # push main and the tag
+      actions: write    # dispatch build.yml for the tag
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: update-patch
+
+      - name: Commit, tag and start the release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git apply update.patch
+          git commit -m "Update QIDI Studio to $VERSION" -- "$MANIFEST" "$APP_ID.metainfo.xml"
+          sh ci/publish-tag.sh "v$VERSION-1"
+
+  report:
+    name: Report failure
+    needs: [check, build, publish]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      actions: read    # read the failed jobs' logs
+    steps:
+      - name: Open or update an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          R=$GITHUB_REPOSITORY
+          run_url="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if [ -n "$VERSION" ]; then
+            title="Automatic update to QIDI Studio $VERSION failed"
+          else
+            title="Automatic update check failed"
+          fi
+          [ "$DRY_RUN" = true ] && title="[dry run] $title"
+
+          {
+            echo "The [$GITHUB_EVENT_NAME run]($run_url) on \`$GITHUB_REF_NAME\` failed."
+            echo
+            echo "A failure in \"Look for a new release\" or \"Build and test\" publishes nothing. If it was the release build started by \"Publish\", main and the tag were pushed but no release or Pages deploy happened: rerun that build, or see \"Rolling back a bad release\" in the README."
+            echo
+            gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/jobs" \
+              --jq '.jobs[] | select(.conclusion == "failure") | "\(.id)\t\(.name)\t\([.steps[] | select(.conclusion == "failure") | .name] | join(", "))"' |
+            while IFS="$(printf '\t')" read -r id job steps; do
+              echo "### $job: $steps"
+              echo
+              log=$(gh api "repos/$R/actions/jobs/$id/logs" | sed -E 's/^[0-9T:.-]+Z //')
+              printf '%s\n' "$log" | grep -E '^##\[error\]' | sed 's/^##\[error\]/- /' | head -20
+              echo
+              echo '<details><summary>End of the log</summary>'
+              echo
+              echo '```'
+              printf '%s\n' "$log" | grep -vE '^##\[(group|endgroup)\]' | tail -60
+              echo '```'
+              echo '</details>'
+              echo
+            done
+            if [ "$DRY_RUN" != true ]; then
+              echo 'The daily check skips this version while this issue is open. After fixing the cause, close the issue (the next daily run retries) or run "Check for QIDI Studio updates" manually.'
+            fi
+          } > body.md
+
+          gh label create auto-update --repo "$R" --color D93F0B \
+            --description "Failures of the automatic QIDI Studio update" 2>/dev/null || true
+          num=$(gh issue list --repo "$R" --label auto-update --state open --json number,title \
+                  --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$R" --body-file body.md
+          else
+            gh issue create --repo "$R" --title "$title" --label auto-update --body-file body.md
+          fi

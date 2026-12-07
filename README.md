@@ -146,7 +146,7 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   --exceptions --user-exceptions lint-exceptions.json manifest io.github.pekulior_sudo.QIDIStudio.yml
 ```
 
-GitHub Actions builds an unsigned bundle on every push. Pushing a `v*` tag also:
+GitHub Actions builds an unsigned bundle on every push. Pushing a `v*` tag (or starting the workflow on one) also:
 
 - signs the OSTree commit and summary with the key in the `GPG_PRIVATE_KEY` repo secret
   (ASCII-armored, no passphrase),
@@ -163,11 +163,54 @@ Setup needed once in the GitHub repo: Pages source set to "GitHub Actions", and 
 
 ### Updating to a new QIDI release
 
-Change the AppImage `url` and `sha256` in the manifest (or run
-`flatpak-external-data-checker --update io.github.pekulior_sudo.QIDIStudio.yml`), then add a
-`<release>` entry to the metainfo. If the new AppImage links a newer FFmpeg, update the
-library names in the build step. Check with
+This happens automatically. `.github/workflows/update.yml` runs daily at 03:23 UTC and can
+also be started by hand from the Actions tab. When QIDI publishes a new release, it:
+
+1. updates the AppImage `url` and `sha256` in the manifest and adds a `<release>` to the
+   metainfo, using `flatpak-external-data-checker` and the manifest's `x-checker-data`;
+2. lints, builds and installs the result, and fails if `/app/qidi/bin/qidi-studio` (or
+   the bundled FFmpeg libraries) has any library that can't be found inside the sandbox;
+3. pushes the change to main, tags `v<version>-1` and runs the release build for that tag.
+
+It fails, and publishes nothing, if the AppImage name pattern doesn't match exactly one
+asset of the new release. On any failure it opens an issue labeled `auto-update`, or
+comments on the open one. The daily check skips a version that already has a tag or an
+open issue. Close the issue, or run the workflow by hand, to retry. Runs started from a
+branch other than main, or with "dry run" ticked, build and test but never publish.
+
+A common cause of failure is a new AppImage that links a newer FFmpeg. In that case,
+update the library names in the build step. Check them with
 `readelf -d squashfs-root/bin/qidi-studio | grep NEEDED`.
+
+To update by hand instead, change the AppImage `url` and `sha256` in the manifest, add a
+`<release>` entry to the metainfo, push, and tag `v<version>-1`.
+
+### Rolling back a bad release
+
+If a release is broken, republish the previous one as a new revision. In
+**Actions → Republish an earlier release → Run workflow**, enter the last good tag (e.g.
+`v2.07.02.73-2`), or from a terminal:
+
+```sh
+gh workflow run rollback.yml -f tag=v2.07.02.73-2
+```
+
+This restores that tag's manifest, metainfo, desktop file and launcher onto main, and tags
+the result as the next free revision (`v2.07.02.73-3`). It then runs the release build
+for that tag. Installed copies move back to the older build on their next `flatpak update`.
+The daily check won't re-release the bad version, because its tag still exists. It picks
+up the next QIDI release as usual. Tick "dry run" to see the diff without publishing.
+
+To pause the daily check, for example while waiting for a fix from QIDI:
+
+```sh
+gh workflow disable update.yml    # pause
+gh workflow enable update.yml     # resume
+```
+
+You can also use the "…" menu on the workflow's page in the Actions tab. GitHub also pauses
+scheduled workflows by itself after 60 days without activity in the repo; re-enable it the
+same way.
 
 ### How it's put together
 
@@ -180,7 +223,7 @@ library names in the build step. Check with
 ## License
 
 The [MIT license](LICENSE) in this repo covers **only the packaging files**: the manifest,
-launcher script, desktop file, metainfo, workflow and this README.
+launcher script, desktop file, metainfo, workflows, CI scripts and this README.
 
 QIDI Studio itself is not covered by it. It is QIDI Technology's software under its own
 license (AGPL-3.0), and its source code is at

@@ -42,6 +42,7 @@ modules:
         dest-filename: QIDIStudio.AppImage
         x-checker-data:   # flatpak-external-data-checker can bump this automatically
           type: json
+          is-main-source: true   # also adds a <release> entry to the metainfo
           url: https://api.github.com/repos/QIDITECH/QIDIStudio/releases/latest
           version-query: .tag_name | sub("^v"; "")
           url-query: .assets[] | select(.name | test("Ubuntu24\\.AppImage$")) | .browser_download_url

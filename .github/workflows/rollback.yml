@@ -1,0 +1,83 @@
+name: Republish an earlier release
+
+# Rolls the Pages repo back to an earlier release: restores that tag's packaging files
+# (manifest, metainfo, desktop file, launcher) onto main, tags the result as the next
+# free revision of that version (e.g. v2.07.02.73-2 -> v2.07.02.73-3) and runs the
+# release build for it. Installed copies then "update" back to the older build.
+# Workflows and ci/ scripts stay as they are on main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to republish, e.g. v2.07.02.73-2
+        required: true
+        type: string
+      dry_run:
+        description: Only show what would be published
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-update       # don't race the daily update check
+  cancel-in-progress: false
+
+env:
+  APP_ID: io.github.pekulior_sudo.QIDIStudio
+  MANIFEST: io.github.pekulior_sudo.QIDIStudio.yml
+
+jobs:
+  republish:
+    name: Republish ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write   # push main and the tag
+      actions: write    # dispatch build.yml for the tag
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0   # all history and tags
+
+      - name: Restore packaging files from ${{ inputs.tag }}
+        env:
+          OLD_TAG: ${{ inputs.tag }}
+        run: |
+          case "$OLD_TAG" in
+            v*-[0-9]*) ;;
+            *) echo "::error::'$OLD_TAG' isn't a release tag like v2.07.02.73-2"; exit 1 ;;
+          esac
+          git rev-parse -q --verify "refs/tags/$OLD_TAG" > /dev/null \
+            || { echo "::error::No tag $OLD_TAG"; exit 1; }
+
+          base=${OLD_TAG%-*}                  # v2.07.02.73
+          last=$(git tag -l "$base-*" | while read -r t; do
+                   n=${t#"$base-"}; case "$n" in *[!0-9]*) ;; *) echo "$n" ;; esac
+                 done | sort -n | tail -1)
+          new_tag="$base-$((last + 1))"
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout "$OLD_TAG" -- "$MANIFEST" "$APP_ID.metainfo.xml" "$APP_ID.desktop" qidi-studio.sh
+          # --allow-empty: republishing what main already has is fine (e.g. a failed deploy).
+          git commit --allow-empty -m "Republish $OLD_TAG as $new_tag"
+          git show --stat --format='%s' HEAD
+
+          echo "NEW_TAG=$new_tag" >> "$GITHUB_ENV"
+          {
+            echo "Republishing \`$OLD_TAG\` as \`$new_tag\`."
+            echo
+            echo '```diff'
+            git show --format= HEAD
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push, tag and start the release build
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh ci/publish-tag.sh "$NEW_TAG"
