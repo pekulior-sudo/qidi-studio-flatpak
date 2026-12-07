@@ -1,0 +1,56 @@
+name: Build Flatpak
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and lint
+    runs-on: ubuntu-latest
+    container:
+      # Must match runtime-version in the manifest
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lint manifest and metainfo
+        run: |
+          flatpak install -y --noninteractive flathub org.flatpak.Builder
+          # lint-exceptions.json waives only appid-url-not-reachable (repo name != app ID)
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions --user-exceptions lint-exceptions.json manifest io.github.pekulior_sudo.QIDIStudio.yml
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream io.github.pekulior_sudo.QIDIStudio.metainfo.xml
+
+      - name: Build bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: io.github.pekulior_sudo.QIDIStudio.yml
+          bundle: QIDIStudio.flatpak
+          artifact-name: QIDIStudio-x86_64
+          cache-key: flatpak-builder-${{ hashFiles('io.github.pekulior_sudo.QIDIStudio.yml') }}
+
+  release:
+    name: Attach bundle to release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: QIDIStudio-x86_64
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" QIDIStudio.flatpak \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "Flatpak bundle of the official QIDI Studio Ubuntu 24 AppImage. See README for install steps."
