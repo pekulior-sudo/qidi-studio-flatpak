@@ -237,6 +237,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
+          # Issues opened by github-actions don't notify anyone by themselves; assigning does,
+          # and comments on an issue you're assigned to notify you too.
+          ASSIGNEE: pekulior-sudo
         run: |
           R=$GITHUB_REPOSITORY
           run_url="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
@@ -282,7 +285,9 @@ jobs:
           num=$(gh issue list --repo "$R" --label auto-update --state open --json number,title \
                   --jq "map(select(.title == \"$title\"))[0].number // empty")
           if [ -n "$num" ]; then
+            gh issue edit "$num" --repo "$R" --add-assignee "$ASSIGNEE"   # no-op if already assigned
             gh issue comment "$num" --repo "$R" --body-file body.md
           else
-            gh issue create --repo "$R" --title "$title" --label auto-update --body-file body.md
+            gh issue create --repo "$R" --title "$title" --label auto-update \
+              --assignee "$ASSIGNEE" --body-file body.md
           fi
