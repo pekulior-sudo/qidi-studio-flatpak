@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=QIDI Studio
+GenericName=3D Printing Slicer
+Comment=Slicer for QIDI Technology 3D printers
+Exec=qidi-studio %F
+Icon=io.github.QIDITECH.QIDIStudio
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;
+MimeType=model/stl;model/3mf;application/vnd.ms-3mfdocument;application/prs.wavefront-obj;model/step;text/x.gcode;
+Keywords=3D;printing;slicer;QIDI;gcode;
+StartupWMClass=qidi-studio
