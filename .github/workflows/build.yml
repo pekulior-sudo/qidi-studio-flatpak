@@ -37,7 +37,9 @@ jobs:
           manifest-path: io.github.pekulior_sudo.QIDIStudio.yml
           bundle: QIDIStudio.flatpak
           artifact-name: QIDIStudio-x86_64
-          cache-key: flatpak-builder-${{ hashFiles('io.github.pekulior_sudo.QIDIStudio.yml') }}
+          # A restored build cache made flatpak-builder crash while updating the
+          # GNOME SDK ("Invalid cross-device link"); always build fresh.
+          cache: false
 
   release:
     name: Attach bundle to release
