@@ -33,7 +33,8 @@ jobs:
           # The checkout is owned by the runner user; the sandboxed linter runs as
           # root without capabilities and must create .flatpak-builder/ here.
           chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
-          flatpak install -y --noninteractive flathub org.flatpak.Builder
+          # --no-related: don't update the image's preinstalled extensions (see below)
+          flatpak install -y --noninteractive --no-related flathub org.flatpak.Builder
           # lint-exceptions.json waives only appid-url-not-reachable (repo name != app ID)
           flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions --user-exceptions lint-exceptions.json manifest "$MANIFEST"
           flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream "$APP_ID.metainfo.xml"
@@ -62,7 +63,10 @@ jobs:
       - name: Build into OSTree repo
         run: |
           # GPG_ARGS is empty on non-release builds, so those stay unsigned.
-          flatpak-builder --disable-rofiles-fuse --install-deps-from=flathub --force-clean \
+          # No --install-deps-from: the image already has the GNOME 51 SDK/Platform,
+          # and updating preinstalled runtimes fails on some runners with
+          # "Invalid cross-device link" (flatpak-builder then segfaults).
+          flatpak-builder --disable-rofiles-fuse --force-clean \
             --default-branch=stable --repo=repo ${GPG_ARGS:-} build-dir "$MANIFEST"
           flatpak build-update-repo --generate-static-deltas --prune --default-branch=stable \
             --title="QIDI Studio (unofficial Flatpak)" ${GPG_ARGS:-} repo
