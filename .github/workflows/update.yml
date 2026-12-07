@@ -257,13 +257,17 @@ jobs:
             while IFS="$(printf '\t')" read -r id job steps; do
               echo "### $job: $steps"
               echo
-              log=$(gh api "repos/$R/actions/jobs/$id/logs" | sed -E 's/^[0-9T:.-]+Z //')
+              # curl, not gh api: gh refuses output with terminal escapes (log colours).
+              log=$(curl -sSfL -H "Authorization: Bearer $GH_TOKEN" \
+                      "$GITHUB_API_URL/repos/$R/actions/jobs/$id/logs" |
+                    sed -E 's/^[0-9T:.-]+Z //; s/\x1b\[[0-9;]*[A-Za-z]//g') || log="(couldn't fetch the log)"
               printf '%s\n' "$log" | grep -E '^##\[error\]' | sed 's/^##\[error\]/- /' | head -20
               echo
-              echo '<details><summary>End of the log</summary>'
+              echo '<details><summary>Log up to the first error</summary>'
               echo
               echo '```'
-              printf '%s\n' "$log" | grep -vE '^##\[(group|endgroup)\]' | tail -60
+              printf '%s\n' "$log" | awk '{ print } /^##\[error\]/ { exit }' |
+                grep -vE '^##\[(group|endgroup)\]' | tail -60
               echo '```'
               echo '</details>'
               echo
