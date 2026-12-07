@@ -23,6 +23,9 @@ jobs:
 
       - name: Lint manifest and metainfo
         run: |
+          # The checkout is owned by the runner user; the sandboxed linter runs as
+          # root without capabilities and must create .flatpak-builder/ here.
+          chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
           flatpak install -y --noninteractive flathub org.flatpak.Builder
           # lint-exceptions.json waives only appid-url-not-reachable (repo name != app ID)
           flatpak run --command=flatpak-builder-lint org.flatpak.Builder --exceptions --user-exceptions lint-exceptions.json manifest io.github.pekulior_sudo.QIDIStudio.yml
